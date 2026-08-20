@@ -1,0 +1,47 @@
+services:
+  temporal:
+    image: temporalio/temporal:latest
+    # forceSearchAttributesCacheRefreshOnRead=true bypasses the namespace
+    # search-attribute cache on every read, so a newly-created custom Search
+    # Attribute is usable immediately instead of waiting on the server's
+    # normal cache refresh interval. Dev-only - don't run this in production.
+    command: >
+      server start-dev --ip 0.0.0.0
+      --dynamic-config-value system.forceSearchAttributesCacheRefreshOnRead=true
+    ports:
+      - "7233:7233"   # gRPC frontend
+      - "8233:8233"   # Web UI
+
+  setup:
+    image: temporalio/temporal:latest
+    depends_on:
+      - temporal
+    entrypoint: ["/bin/sh", "/setup/create_search_attribute.sh"]
+    volumes:
+      - ./setup/create_search_attribute.sh:/setup/create_search_attribute.sh:ro
+
+  worker:
+    build: .
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TASK_QUEUE: standalone-sleep-demo
+    command: ["ruby", "app/worker.rb"]
+    restart: on-failure
+
+  starter:
+    build: .
+    depends_on:
+      temporal:
+        condition: service_started
+      setup:
+        condition: service_completed_successfully
+      worker:
+        condition: service_started
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TASK_QUEUE: standalone-sleep-demo
+    command: ["ruby", "app/starter.rb"]
